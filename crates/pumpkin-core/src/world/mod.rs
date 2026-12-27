@@ -3784,6 +3784,18 @@ impl World {
                 .await;
         }
 
+        if target_world.uuid == self.uuid
+            && matches!(player.client.as_ref(), ClientPlatform::Java(_))
+        {
+            player.unload_watched_chunks(self).await;
+            player.chunk_send_epoch.fetch_add(1, Ordering::Relaxed);
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .reset();
+        }
+
         // Send respawn packet with target dimension (using send_packet_now to ensure proper order)
         player
             .send_client_packet(&CRespawn::new(

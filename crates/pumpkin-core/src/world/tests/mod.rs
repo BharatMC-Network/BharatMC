@@ -3630,3 +3630,68 @@ async fn generated_shape_removal_respects_cancellation_and_retries_replacements(
     server.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn same_dimension_respawn_resends_surrounding_chunks()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::ai::test_support;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_world::chunk::ChunkData;
+    use std::num::NonZero;
+
+    let server = TestServer::new();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let mut info = (*world.level_info.load_full()).clone();
+    info.spawn_x = 0;
+    info.spawn_y = 64;
+    info.spawn_z = 0;
+    world.level_info.store(Arc::new(info));
+
+    for x in -3..=3 {
+        for z in -3..=3 {
+            world
+                .level
+                .loaded_chunks
+                .insert(Vector2::new(x, z), ChunkData::empty_sync(x, z));
+        }
+    }
+
+    let (player, _peer) = test_support::java_sound_recipient(&server, &world, "Respawn")?;
+    super::chunker::update_position(&player);
+    assert!(
+        player.watched_section.load().view_distance >= NonZero::new(2).ok_or("invalid NonZero")?
+    );
+    // Simulate all chunks having already been sent prior to death.
+    let pending_empty = {
+        let mut sender = player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let pending: Vec<_> = sender.pending_chunks.drain().collect();
+        for pos in pending {
+            sender.mark_sent_out_of_band(pos);
+        }
+        sender.pending_chunks.is_empty()
+    };
+    assert!(pending_empty);
+
+    world.respawn_player(&player, false).await;
+
+    let (sent_origin, pending_east, pending_west) = {
+        let sender = player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (
+            sender.is_chunk_sent(&Vector2::new(0, 0)),
+            sender.pending_chunks.contains(&Vector2::new(1, 0)),
+            sender.pending_chunks.contains(&Vector2::new(-1, 0)),
+        )
+    };
+    assert!(sent_origin);
+    assert!(pending_east);
+    assert!(pending_west);
+
+    server.shutdown().await;
+    Ok(())
+}
