@@ -24,6 +24,14 @@ const THUNDER_DURATION_MAX: i32 = 15_600;
 
 const WEATHER_TRANSITION_SPEED: f32 = 0.01;
 
+fn broadcast_world_weather(world: &World, packet: &CGameEvent) {
+    for player in world.players.load().iter() {
+        if player.per_player_weather.load().is_none() {
+            player.try_send_client_packet(packet);
+        }
+    }
+}
+
 pub struct Weather {
     pub clear_weather_time: i32,
     pub raining: bool,
@@ -79,11 +87,12 @@ impl Weather {
         self.thundering = thundering;
 
         if was_raining != raining {
-            if was_raining {
-                world.broadcast_packet_all(&CGameEvent::new(GameEvent::EndRaining, 0.0));
+            let event = if was_raining {
+                GameEvent::EndRaining
             } else {
-                world.broadcast_packet_all(&CGameEvent::new(GameEvent::BeginRaining, 0.0));
-            }
+                GameEvent::BeginRaining
+            };
+            broadcast_world_weather(world, &CGameEvent::new(event, 0.0));
         }
     }
 
@@ -113,17 +122,17 @@ impl Weather {
 
         // Broadcast level changes if needed
         if (self.old_rain_level - self.rain_level).abs() > f32::EPSILON {
-            world.broadcast_packet_all(&CGameEvent::new(
-                GameEvent::RainLevelChange,
-                self.rain_level,
-            ));
+            broadcast_world_weather(
+                world,
+                &CGameEvent::new(GameEvent::RainLevelChange, self.rain_level),
+            );
         }
 
         if (self.old_thunder_level - self.thunder_level).abs() > f32::EPSILON {
-            world.broadcast_packet_all(&CGameEvent::new(
-                GameEvent::ThunderLevelChange,
-                self.thunder_level,
-            ));
+            broadcast_world_weather(
+                world,
+                &CGameEvent::new(GameEvent::ThunderLevelChange, self.thunder_level),
+            );
         }
     }
 

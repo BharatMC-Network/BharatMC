@@ -5153,12 +5153,46 @@ impl Player {
         self.per_player_time.load().is_none_or(|(_, r)| r)
     }
 
+    pub fn send_weather(&self, world: &crate::world::World) {
+        let (raining, rain_level, thunder_level) = match self.per_player_weather.load() {
+            Some(PlayerWeather::Clear) => (false, 0.0, 0.0),
+            Some(PlayerWeather::Downfall) => (true, 1.0, 0.0),
+            None => {
+                let weather = world
+                    .weather
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (
+                    weather.raining,
+                    weather.rain_level.clamp(0.0, 1.0),
+                    weather.thunder_level.clamp(0.0, 1.0),
+                )
+            }
+        };
+
+        let rain_event = if raining {
+            GameEvent::BeginRaining
+        } else {
+            GameEvent::EndRaining
+        };
+        self.try_send_client_packet(&CGameEvent::new(rain_event, 0.0));
+        self.try_send_client_packet(&CGameEvent::new(GameEvent::RainLevelChange, rain_level));
+        self.try_send_client_packet(&CGameEvent::new(
+            GameEvent::ThunderLevelChange,
+            thunder_level,
+        ));
+    }
+
     pub fn set_player_weather(&self, weather: PlayerWeather) {
+        let world = self.world();
         self.per_player_weather.store(Some(weather));
+        self.send_weather(&world);
     }
 
     pub fn reset_player_weather(&self) {
+        let world = self.world();
         self.per_player_weather.store(None);
+        self.send_weather(&world);
     }
 
     pub fn get_player_weather(&self) -> Option<PlayerWeather> {
@@ -11846,6 +11880,99 @@ mod tests {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
             Some(9)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn set_and_reset_player_weather_overrides_world_weather()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use crate::entity::player::PlayerWeather;
+        use pumpkin_data::dimension::Dimension;
+        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use pumpkin_protocol::{
+            java::client::play::{CGameEvent, CKeepAlive, GameEvent},
+            java::packet_decoder::TCPNetworkDecoder,
+            packet::MultiVersionJavaPacket,
+            ser::NetworkReadExt,
+        };
+
+        async fn read_weather_events(
+            player: &Player,
+            decoder: &mut TCPNetworkDecoder<tokio::io::BufReader<tokio::io::DuplexStream>>,
+            marker: i64,
+        ) -> Result<Vec<(u8, f32)>, Box<dyn std::error::Error>> {
+            player
+                .client
+                .java()
+                .ok_or("missing Java client")?
+                .try_send_packet(&CKeepAlive::new(marker));
+            let packets = crate::entity::ai::test_support::read_java_packets_through_marker(
+                decoder,
+                CURRENT_MC_VERSION,
+                marker,
+            )
+            .await?;
+            let game_event_id = CGameEvent::to_id(CURRENT_MC_VERSION);
+            let mut out = Vec::new();
+            for packet in packets {
+                if packet.id == game_event_id {
+                    let mut buf = packet.payload.as_ref();
+                    let event = buf.get_u8()?;
+                    let value = buf.get_f32_be()?;
+                    out.push((event, value));
+                }
+            }
+            Ok(out)
+        }
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (overridden, peer_overridden) =
+            test_support::java_sound_recipient(&server, &world, "WeatherA")?;
+        let (normal, peer_normal) =
+            test_support::java_sound_recipient(&server, &world, "WeatherB")?;
+        let mut decoder_overridden =
+            TCPNetworkDecoder::new(tokio::io::BufReader::new(peer_overridden));
+        let mut decoder_normal = TCPNetworkDecoder::new(tokio::io::BufReader::new(peer_normal));
+
+        // Setting per-player Downfall sends BeginRaining + RainLevelChange(1.0) + ThunderLevelChange(0.0).
+        overridden.set_player_weather(PlayerWeather::Downfall);
+        assert_eq!(
+            read_weather_events(&overridden, &mut decoder_overridden, 1).await?,
+            vec![
+                (GameEvent::BeginRaining as u8, 0.0),
+                (GameEvent::RainLevelChange as u8, 1.0),
+                (GameEvent::ThunderLevelChange as u8, 0.0),
+            ]
+        );
+
+        // Changing world weather must reach `normal`, not `overridden`.
+        world
+            .weather
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_weather_parameters(&world, 0, 1200, true, false);
+        assert!(
+            read_weather_events(&overridden, &mut decoder_overridden, 2)
+                .await?
+                .is_empty()
+        );
+        assert_eq!(
+            read_weather_events(&normal, &mut decoder_normal, 2).await?,
+            vec![(GameEvent::BeginRaining as u8, 0.0)]
+        );
+
+        // Resetting player weather syncs back to the world's current state (BeginRaining).
+        overridden.reset_player_weather();
+        assert_eq!(
+            read_weather_events(&overridden, &mut decoder_overridden, 3).await?,
+            vec![
+                (GameEvent::BeginRaining as u8, 0.0),
+                (GameEvent::RainLevelChange as u8, 0.0),
+                (GameEvent::ThunderLevelChange as u8, 0.0),
+            ]
         );
         Ok(())
     }

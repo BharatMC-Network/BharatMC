@@ -3395,31 +3395,13 @@ impl World {
             .await;
 
         // Send initial weather state
-        let (is_raining, rain_level, thunder_level) = {
-            let weather = self
-                .weather
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (
-                weather.raining,
-                weather.rain_level.clamp(0.0, 1.0),
-                weather.thunder_level.clamp(0.0, 1.0),
-            )
-        };
-        if is_raining {
-            client
-                .enqueue_client_packet(&CGameEvent::new(GameEvent::BeginRaining, 0.0))
-                .await;
-
-            client
-                .enqueue_client_packet(&CGameEvent::new(GameEvent::RainLevelChange, rain_level))
-                .await;
-            client
-                .enqueue_client_packet(&CGameEvent::new(
-                    GameEvent::ThunderLevelChange,
-                    thunder_level,
-                ))
-                .await;
+        let is_raining = self
+            .weather
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .raining;
+        if is_raining || player.per_player_weather.load().is_some() {
+            player.send_weather(self);
         }
 
         let player_bossbars = server
@@ -3518,6 +3500,7 @@ impl World {
         }
 
         player.send_time(self);
+        player.send_weather(self);
 
         // TODO: World spawn (compass stuff)
 
