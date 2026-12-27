@@ -1,4 +1,4 @@
-﻿# Open Issues & Pull Requests (Pumpkin-MC/Pumpkin)
+# Open Issues & Pull Requests (Pumpkin-MC/Pumpkin)
 
 Total fetched: 749 (399 Issues, 350 Pull Requests)
 
@@ -68,7 +68,7 @@ Total fetched: 749 (399 Issues, 350 Pull Requests)
 - [ ] [#4364](https://github.com/Pumpkin-MC/Pumpkin/issues/4364) — Movement is not validated (speed and flying)
 - [ ] [#4362](https://github.com/Pumpkin-MC/Pumpkin/issues/4362) — /effect give and /effect clear reject non-player entities
 - [x] [#4360](https://github.com/Pumpkin-MC/Pumpkin/issues/4360) — /data modify ... insert <index> is unusable
-- [ ] [#4359](https://github.com/Pumpkin-MC/Pumpkin/issues/4359) — New world saves SpawnY=200, console commands run at y=200
+- [x] [#4359](https://github.com/Pumpkin-MC/Pumpkin/issues/4359) — New world saves SpawnY=200, console commands run at y=200
 - [ ] [#4358](https://github.com/Pumpkin-MC/Pumpkin/issues/4358) — Console /say and /msg are not written to the server log
 - [x] [#4357](https://github.com/Pumpkin-MC/Pumpkin/issues/4357) — /setblock and /fill report success when no block changes
 - [ ] [#4355](https://github.com/Pumpkin-MC/Pumpkin/issues/4355) — /xp add with a negative amount: negative level and wrong message
@@ -84,7 +84,7 @@ Total fetched: 749 (399 Issues, 350 Pull Requests)
 - [ ] [#4317](https://github.com/Pumpkin-MC/Pumpkin/issues/4317) — Plugin `send-packet` drops `c-player-info-update`, so plugins cannot add tab list entries
 - [ ] [#4315](https://github.com/Pumpkin-MC/Pumpkin/issues/4315) — A plugin's per-player scoreboard objective reaches a joining client twice, which disconnects it
 - [ ] [#4314](https://github.com/Pumpkin-MC/Pumpkin/issues/4314) — Natural mob spawning fires no `CreatureSpawnEvent` (feature request)
-- [ ] [#4313](https://github.com/Pumpkin-MC/Pumpkin/issues/4313) — `player.set-player-weather` has no effect
+- [x] [#4313](https://github.com/Pumpkin-MC/Pumpkin/issues/4313) — `player.set-player-weather` has no effect
 - [ ] [#4312](https://github.com/Pumpkin-MC/Pumpkin/issues/4312) — Cancelling `EntityTargetEvent` does not stop the mob from targeting
 - [ ] [#4310](https://github.com/Pumpkin-MC/Pumpkin/issues/4310) — A command node cannot require a permission without a callback into the plugin (feature request)
 - [ ] [#4309](https://github.com/Pumpkin-MC/Pumpkin/issues/4309) — The Java command tree only hides top-level commands a player cannot use
