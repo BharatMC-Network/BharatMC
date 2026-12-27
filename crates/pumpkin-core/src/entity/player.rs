@@ -10147,10 +10147,24 @@ impl EntityBase for Player {
         }
 
         // Load any saved spawnpoint data (both vanilla "respawn" compound and legacy SpawnX/SpawnY/SpawnZ)
+        let resolve_dimension = |name: &str| {
+            self.world()
+                .server
+                .upgrade()
+                .and_then(|server| {
+                    server
+                        .worlds
+                        .load()
+                        .iter()
+                        .find(|w| w.dimension.minecraft_name == name)
+                        .map(|w| w.dimension.clone())
+                })
+                .or_else(|| Dimension::from_name(name).cloned())
+        };
         if let Some(respawn_compound) = nbt.get_compound("respawn") {
             let dim = respawn_compound
                 .get_string("dimension")
-                .and_then(|s| Dimension::from_name(s).cloned())
+                .and_then(resolve_dimension)
                 .unwrap_or_else(|| self.world().dimension.clone());
             let pos = if let Some(pos_array) = respawn_compound.get_int_array("pos")
                 && pos_array.len() >= 3
@@ -10179,7 +10193,7 @@ impl EntityBase for Player {
         ) {
             let dim = nbt
                 .get_string("SpawnDimension")
-                .and_then(|s| Dimension::from_name(s).cloned())
+                .and_then(resolve_dimension)
                 .unwrap_or_else(|| self.world().dimension.clone());
             let force = nbt.get_bool("SpawnForced").unwrap_or(false);
             *self

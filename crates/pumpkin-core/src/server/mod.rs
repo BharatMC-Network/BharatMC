@@ -1212,11 +1212,19 @@ impl Server {
         let Some(dimension_key) = data.get_string("Dimension") else {
             return Some((respawn_world, Some(data)));
         };
-        let Some(dimension) = Dimension::from_name(dimension_key) else {
+        if let Some(world) = self
+            .worlds
+            .load()
+            .iter()
+            .find(|w| w.dimension.minecraft_name == dimension_key)
+            .cloned()
+        {
+            return Some((world, Some(data)));
+        }
+        if Dimension::from_name(dimension_key).is_none() {
             warn!("Invalid dimension key in player data: {dimension_key}");
-            return Some((respawn_world, Some(data)));
-        };
-        Some((self.get_world_from_dimension(dimension), Some(data)))
+        }
+        Some((respawn_world, Some(data)))
     }
 
     pub fn add_player(
@@ -2695,5 +2703,62 @@ mod tests {
             fs::remove_dir_all(&root).unwrap();
         }
         server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn load_player_world_restores_custom_world_dimension()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::World;
+        use arc_swap::ArcSwap;
+        use pumpkin_nbt::compound::NbtCompound;
+        use pumpkin_util::world_seed::Seed;
+        use pumpkin_world::data::player_data::PlayerDataStorage;
+        use pumpkin_world::level::Level;
+        use pumpkin_world::world_info::LevelData;
+
+        let folder = tempfile::tempdir()?;
+        let server = crate::entity::ai::test_support::server(&folder).await?;
+        let mut custom_dim = Dimension::OVERWORLD;
+        custom_dim.minecraft_name = "myplugin:lobby";
+
+        let custom_dir = folder.path().join("custom_lobby");
+        let level = Level::from_root_folder(
+            &server.advanced_config.world,
+            custom_dir,
+            0,
+            custom_dim.clone(),
+        )
+        .map_err(|err| format!("failed to open custom level: {err}"))?;
+        let custom_world = Arc::new(World::load(
+            level,
+            Arc::new(ArcSwap::from_pointee(LevelData::default(Seed(0)))),
+            custom_dim,
+            server.block_registry.clone(),
+            Arc::downgrade(&server),
+        ));
+        server.worlds.rcu(|current| {
+            let mut next = (**current).clone();
+            next.push(custom_world.clone());
+            next
+        });
+
+        let player_id = uuid::Uuid::new_v4();
+        let mut nbt = NbtCompound::new();
+        nbt.put_string("Dimension", "myplugin:lobby".to_string());
+        let storage = PlayerDataStorage::new(
+            server.basic_config.get_world_path().join("players/data"),
+            true,
+        );
+        storage
+            .save_player_data(&player_id, nbt)
+            .map_err(|err| err.to_string())?;
+
+        let (loaded_world, _) = server
+            .load_player_world(&player_id)
+            .ok_or("expected player world")?;
+        assert!(Arc::ptr_eq(&loaded_world, &custom_world));
+
+        server.shutdown().await;
+        Ok(())
     }
 }
