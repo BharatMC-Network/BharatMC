@@ -1,12 +1,13 @@
-﻿<div align="center">
+<div align="center">
 
 # Pumpkin
 
 [![CI](https://github.com/Pumpkin-MC/Pumpkin/actions/workflows/rust.yml/badge.svg)](https://github.com/Pumpkin-MC/Pumpkin/actions/workflows/rust.yml)
+[![Matrix](https://img.shields.io/matrix/pumpkin:pumpkinmc.org?server_fqdn=matrix.pumpkinmc.org&fetchMode=summary&label=Matrix&logo=matrix&logoColor=ffffff&color=0DBD8B)](https://matrix.to/#/#pumpkin:pumpkinmc.org)
 [![Discord](https://img.shields.io/discord/1268592337445978193.svg?label=&logo=discord&logoColor=ffffff&color=7389D8&labelColor=6A7EC2)](https://discord.gg/wT8XjrjKkf)
 [![License: GPL](https://img.shields.io/badge/License-GPLv3-yellow.svg)](https://opensource.org/licenses/gpl-3-0)
 
-[Website](https://pumpkinmc.org/) â€¢ [Download](https://pumpkinmc.org/download/) â€¢ [Docs](https://docs.pumpkinmc.org/) â€¢ [Discord](https://discord.gg/wT8XjrjKkf)
+[Website](https://pumpkinmc.org/) • [Download](https://pumpkinmc.org/download/) • [Docs](https://docs.pumpkinmc.org/) • [Matrix](https://matrix.to/#/#pumpkin:pumpkinmc.org) • [Discord](https://discord.gg/wT8XjrjKkf)
 
 </div>
 
@@ -32,6 +33,8 @@ curl -sSfL https://pumpkinmc.org/install.sh | sh
 ```
 
 Or grab a prebuilt binary from the [Download page](https://pumpkinmc.org/download/) (also available on [GitHub Releases](https://github.com/Pumpkin-MC/Pumpkin/releases)). See the [Quick Start guide](https://docs.pumpkinmc.org/#quick-start) and [Documentation](https://docs.pumpkinmc.org/) for setup details.
+
+Prebuilt Linux binaries require glibc. Alpine Linux uses musl, so the binaries do not run on a standard Alpine installation. On an Alpine host with Docker, use the [official Pumpkin container image](https://docs.pumpkinmc.org/#docker), which includes a glibc-based userspace.
 
 ## Goals
 
@@ -107,25 +110,13 @@ Or grab a prebuilt binary from the [Download page](https://pumpkinmc.org/downloa
 
 <!-- Check out our [Github Project](https://github.com/orgs/Pumpkin-MC/projects/3) to see current progress. -->
 
-## Known Issues & Fixes
-
-- [x] [#4640](https://github.com/Pumpkin-MC/Pumpkin/issues/4640) â€” Warden cannot attack any entity
-- [x] [#4629](https://github.com/Pumpkin-MC/Pumpkin/issues/4629) â€” Cannot place a regular rail on top of a hopper
-- [x] [#4623](https://github.com/Pumpkin-MC/Pumpkin/issues/4623) â€” Player Locator Bar does not show other players with `locator_bar` enabled
-- [ ] [#4601](https://github.com/Pumpkin-MC/Pumpkin/issues/4601) â€” Bedrock player appears in a swimming pose
-- [ ] [#4598](https://github.com/Pumpkin-MC/Pumpkin/issues/4598) â€” Worldborder transition broken
-- [ ] [#4596](https://github.com/Pumpkin-MC/Pumpkin/issues/4596) â€” Frozen ocean icebergs turn into grass/dirt in strips of chunks
-- [ ] [#4593](https://github.com/Pumpkin-MC/Pumpkin/issues/4593) â€” `stop` and `SIGTERM` never return while a v0.2 plugin keeps an endless `spawn_local` future
-- [ ] [#4592](https://github.com/Pumpkin-MC/Pumpkin/issues/4592) â€” WASM dynamic server-side tab completions throw the server into a panic and crash
-- [x] [#4583](https://github.com/Pumpkin-MC/Pumpkin/issues/4583) â€” Server deadlocks under load when a plugin handles `PacketSentEvent`
-
 ## Contributions
 
 Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md)
 
 ## Communication
 
-Consider joining [our Discord server](https://discord.gg/wT8XjrjKkf) to stay up-to-date on events, updates, and connect with other members.
+Consider joining [our Matrix space](https://matrix.to/#/#pumpkin:pumpkinmc.org) (or alternatively [our Discord server](https://discord.gg/wT8XjrjKkf), which is bridged with Matrix) to stay up-to-date on events, updates, and connect with other members.
 
 ## Funding
 

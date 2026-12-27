@@ -26,7 +26,7 @@ use crate::block::blocks::bubble_column;
 use crate::enchantment::EnchantmentHelper;
 use crate::entity::projectile::owner::ProjectileOwner;
 use crate::entity::projectile_deflection::{ProjectileDeflection, deflect};
-use crate::entity::{Entity, EntityBase, living::LivingEntity, player::Player};
+use crate::entity::{Entity, EntityBase, MoverType, living::LivingEntity, player::Player};
 use crate::server::Server;
 
 pub struct TridentEntity {
@@ -110,15 +110,13 @@ impl TridentEntity {
         entity.set_pos(owner_pos);
         entity.data.store(shooter.entity_id, Ordering::Relaxed);
 
-        let mut launch_event =
+        let launch_event =
             crate::plugin::api::events::entity::projectile_launch::ProjectileLaunchEvent::new(
                 entity.entity_id,
                 Some(shooter.entity_id),
             );
         if let Some(server) = entity.world.load().server.upgrade() {
-            server
-                .plugin_manager
-                .fire_blocking(&server, &mut launch_event);
+            server.plugin_manager.fire_blocking(&server, launch_event);
         }
 
         Self::with_item(
@@ -135,6 +133,7 @@ impl TridentEntity {
         item_stack: ItemStack,
         mut pickup: ArrowPickup,
     ) -> Self {
+        let owner = owner.with_pickup_item(&item_stack);
         let clean_stack = Self::sanitize_pickup_stack(item_stack, &mut pickup);
         let loyalty = Self::loyalty_from_item(&clean_stack);
         let foil = clean_stack.has_foil();
@@ -350,7 +349,7 @@ impl TridentEntity {
         if !world_border {
             let weapon_stack = self.item();
             let owner_player = self.owner.get_player(&world);
-            EnchantmentHelper::on_trident_hit_block(
+            EnchantmentHelper::on_hit_block(
                 &world,
                 &self.entity,
                 owner_player.as_ref(),
@@ -373,7 +372,6 @@ impl TridentEntity {
         );
 
         let owner = self.owner.get(&world);
-        let owner_player = self.owner.get_player(&world);
         self.dealt_damage.store(true, Ordering::Relaxed);
         let hurt = target.damage_with_context(
             target.as_ref(),
@@ -387,8 +385,8 @@ impl TridentEntity {
             EnchantmentHelper::on_trident_post_attack(
                 &world,
                 &self.entity,
-                owner_player.as_ref(),
-                target.get_entity(),
+                owner.as_deref(),
+                target.as_ref(),
                 &weapon_stack,
             );
         }
@@ -494,6 +492,10 @@ impl EntityBase for TridentEntity {
         !self.flight.is_in_ground() && !self.entity.no_physics.load(Ordering::Relaxed)
     }
 
+    fn move_by(&self, caller: &dyn EntityBase, mover: MoverType, motion: Vector3<f64>) {
+        abstract_arrow::move_by(self, caller, mover, motion);
+    }
+
     fn should_bounce_on_world_border(&self) -> bool {
         true
     }
@@ -573,7 +575,8 @@ impl EntityBase for TridentEntity {
     }
 
     fn read_custom_nbt(&self, nbt: &NbtCompound) {
-        self.flight.read_nbt(nbt);
+        let in_ground = self.flight.read_nbt(nbt);
+        self.set_in_ground(in_ground);
         let mut pickup = nbt
             .get_byte("pickup")
             .map_or(ArrowPickup::Disallowed, |b| ArrowPickup::from_byte(b as u8));
@@ -652,14 +655,13 @@ impl EntityBase for TridentEntity {
                 entity, hit_pos, ..
             } => (*hit_pos, Some(entity.get_entity().entity_id)),
         };
-        let mut hit_event =
-            crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
-                self.entity.entity_id,
-                event_pos,
-                hit_entity_id,
-            );
+        let hit_event = crate::plugin::api::events::entity::projectile_hit::ProjectileHitEvent::new(
+            self.entity.entity_id,
+            event_pos,
+            hit_entity_id,
+        );
         if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut hit_event);
+            server.plugin_manager.fire_blocking(&server, hit_event);
         }
 
         match hit {
@@ -697,7 +699,7 @@ impl EntityBase for TridentEntity {
                     player.clone(),
                     self.entity.entity_id,
                 );
-            server.plugin_manager.fire_blocking(&server, &mut event);
+            event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled {
                 return;
             }

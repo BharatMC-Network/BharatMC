@@ -10,6 +10,7 @@ use std::{
 
 use bytes::{BufMut, Bytes, BytesMut};
 use pumpkin_auth::p384::PublicKey;
+use pumpkin_protocol::MAX_PACKET_DATA_SIZE;
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
@@ -25,6 +26,8 @@ const UNRELIABLE_CHANNEL: &str = "UnreliableDataChannel";
 // NetherNet splits encoded packets that exceed 10,000 bytes into application-level
 // segments. Larger SCTP messages are rejected by some Bedrock clients.
 const MAX_FRAGMENT_SIZE: usize = 10_000;
+const MAX_FRAGMENTS: usize = u8::MAX as usize + 1;
+pub const MAX_FRAME_SIZE: usize = MAX_FRAGMENT_SIZE * MAX_FRAGMENTS;
 const RELIABLE_FLUSH_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 pub(super) type IncomingSession = (Arc<NetherNetSession>, SocketAddr);
@@ -237,7 +240,7 @@ impl NetherNetSession {
             .clone()
             .ok_or_else(|| "reliable channel is not open".to_string())?;
         let segment_count = data.len().div_ceil(MAX_FRAGMENT_SIZE).max(1);
-        if segment_count > 256 {
+        if data.len() > MAX_FRAME_SIZE {
             return Err("Bedrock batch is too large for NetherNet".to_string());
         }
         for (index, chunk) in data.chunks(MAX_FRAGMENT_SIZE).enumerate() {
@@ -352,6 +355,12 @@ impl FragmentBuffer {
                     "out-of-order fragment: expected {expected}, got {remaining}"
                 ));
             }
+        }
+        // Nothing bigger is accepted once reassembled, so stop buffering here.
+        if self.data.len() + payload.len() > MAX_PACKET_DATA_SIZE {
+            self.next_remaining = None;
+            self.data.clear();
+            return Err("fragmented packet exceeds the maximum packet size".to_string());
         }
         self.data.extend_from_slice(payload);
         if remaining == 0 {

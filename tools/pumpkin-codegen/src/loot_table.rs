@@ -29,8 +29,8 @@ where
 }
 
 #[derive(Default)]
-struct Generator {
-    predicates: TokenStream,
+pub(crate) struct Generator {
+    pub(crate) predicates: TokenStream,
     predicate_count: usize,
 }
 
@@ -106,7 +106,7 @@ impl Generator {
         quote! { &#name }
     }
 
-    fn condition(&mut self, condition: &DynamicLootCondition) -> TokenStream {
+    pub(crate) fn condition(&mut self, condition: &DynamicLootCondition) -> TokenStream {
         match condition {
             DynamicLootCondition::None => quote! { LootCondition::None },
             DynamicLootCondition::Never => quote! { LootCondition::Never },
@@ -121,6 +121,12 @@ impl Generator {
             DynamicLootCondition::KilledByPlayer => quote! { LootCondition::KilledByPlayer },
             DynamicLootCondition::RandomChance { chance } => {
                 quote! { LootCondition::RandomChance { chance: #chance } }
+            }
+            DynamicLootCondition::RandomChanceWithEnchantmentLevel {
+                base,
+                per_level_above_first,
+            } => {
+                quote! { LootCondition::RandomChanceWithEnchantmentLevel { base: #base, per_level_above_first: #per_level_above_first } }
             }
             DynamicLootCondition::RandomChanceWithEnchantedBonus {
                 enchantment,
@@ -196,6 +202,9 @@ impl Generator {
                 let thundering = option(thundering);
                 quote! {LootCondition::WeatherCheck {raining: #raining, thundering: #thundering}}
             }
+            DynamicLootCondition::EnchantmentActiveCheck { active } => {
+                quote! { LootCondition::EnchantmentActiveCheck { active: #active } }
+            }
             DynamicLootCondition::DamageSourceTag { tag, expected } => {
                 quote! { LootCondition::DamageSourceTag { tag: #tag, expected: #expected } }
             }
@@ -249,6 +258,121 @@ impl Generator {
                             quote! { LootStewEffect { effect: std::borrow::Cow::Borrowed(#name), duration: #duration } }
                         });
                         quote! { LootFunctionKind::SetStewEffect(std::borrow::Cow::Borrowed(&[#(#effects),*])) }
+                    }
+                    LootFunctionKind::ExplorationMap {
+                        ref destination,
+                        ref decoration,
+                        zoom,
+                        search_radius,
+                        skip_existing_chunks,
+                    } => {
+                        let destination = destination.as_ref();
+                        let decoration = decoration.as_ref();
+                        quote! {
+                            LootFunctionKind::ExplorationMap {
+                                destination: std::borrow::Cow::Borrowed(#destination),
+                                decoration: std::borrow::Cow::Borrowed(#decoration),
+                                zoom: #zoom,
+                                search_radius: #search_radius,
+                                skip_existing_chunks: #skip_existing_chunks,
+                            }
+                        }
+                    }
+                    LootFunctionKind::DiscardWithoutMapId => {
+                        quote! { LootFunctionKind::DiscardWithoutMapId }
+                    }
+                    LootFunctionKind::SetPotion(ref potion) => {
+                        let potion = potion.as_ref();
+                        quote! { LootFunctionKind::SetPotion(std::borrow::Cow::Borrowed(#potion)) }
+                    }
+                    LootFunctionKind::SetDamage { damage, add } => {
+                        let damage = number_tokens(damage);
+                        quote! { LootFunctionKind::SetDamage { damage: #damage, add: #add } }
+                    }
+                    LootFunctionKind::SetOminousBottleAmplifier(amplifier) => {
+                        let amplifier = number_tokens(amplifier);
+                        quote! { LootFunctionKind::SetOminousBottleAmplifier(#amplifier) }
+                    }
+                    LootFunctionKind::SetInstrument(ref options) => {
+                        let options = options.as_ref();
+                        quote! { LootFunctionKind::SetInstrument(std::borrow::Cow::Borrowed(#options)) }
+                    }
+                    LootFunctionKind::SetName {
+                        ref name,
+                        is_translate,
+                        target_item_name,
+                    } => {
+                        let name = name.as_ref();
+                        quote! {
+                            LootFunctionKind::SetName {
+                                name: std::borrow::Cow::Borrowed(#name),
+                                is_translate: #is_translate,
+                                target_item_name: #target_item_name,
+                            }
+                        }
+                    }
+                    LootFunctionKind::CopyState {
+                        ref block,
+                        ref properties,
+                    } => {
+                        let block = block.as_ref();
+                        let props = properties.iter().map(|p| {
+                            let s = p.as_ref();
+                            quote! { std::borrow::Cow::Borrowed(#s) }
+                        });
+                        quote! {
+                            LootFunctionKind::CopyState {
+                                block: std::borrow::Cow::Borrowed(#block),
+                                properties: std::borrow::Cow::Borrowed(&[#(#props),*]),
+                            }
+                        }
+                    }
+                    LootFunctionKind::EnchantRandomly {
+                        ref options,
+                        only_compatible,
+                    } => {
+                        let opts = options.iter().map(|o| {
+                            let s = o.as_ref();
+                            quote! { std::borrow::Cow::Borrowed(#s) }
+                        });
+                        quote! {
+                            LootFunctionKind::EnchantRandomly {
+                                options: std::borrow::Cow::Borrowed(&[#(#opts),*]),
+                                only_compatible: #only_compatible,
+                            }
+                        }
+                    }
+                    LootFunctionKind::EnchantWithLevels {
+                        levels,
+                        ref options,
+                    } => {
+                        let levels = number_tokens(levels);
+                        let opts = options.iter().map(|o| {
+                            let s = o.as_ref();
+                            quote! { std::borrow::Cow::Borrowed(#s) }
+                        });
+                        quote! {
+                            LootFunctionKind::EnchantWithLevels {
+                                levels: #levels,
+                                options: std::borrow::Cow::Borrowed(&[#(#opts),*]),
+                            }
+                        }
+                    }
+                    LootFunctionKind::SetEnchantments {
+                        ref enchantments,
+                        add,
+                    } => {
+                        let entries = enchantments.iter().map(|(name, level)| {
+                            let s = name.as_ref();
+                            let level = number_tokens(*level);
+                            quote! { (std::borrow::Cow::Borrowed(#s), #level) }
+                        });
+                        quote! {
+                            LootFunctionKind::SetEnchantments {
+                                enchantments: std::borrow::Cow::Borrowed(&[#(#entries),*]),
+                                add: #add,
+                            }
+                        }
                     }
                 };
                 let condition = self.condition(&function.condition);

@@ -22,13 +22,6 @@ use crate::{
 
 use super::{Entity, EntityBase, living::LivingEntity, player::Player, weak_slot::WeakSlot};
 
-fn apply_water_buoyancy(mut velocity: Vector3<f64>) -> Vector3<f64> {
-    velocity.x *= 0.99;
-    velocity.y = (velocity.y + 5.0e-4).min(0.06);
-    velocity.z *= 0.99;
-    velocity
-}
-
 pub struct ExperienceOrbEntity {
     entity: Entity,
     amount: u32,
@@ -38,6 +31,11 @@ pub struct ExperienceOrbEntity {
 }
 
 impl ExperienceOrbEntity {
+    #[cfg(test)]
+    pub(crate) const fn experience_amount(&self) -> u32 {
+        self.amount
+    }
+
     const AIR_DRAG: f32 = 0.98;
     const DEFAULT_HEALTH: i32 = 5;
 
@@ -54,6 +52,20 @@ impl ExperienceOrbEntity {
 
     pub fn spawn(world: &Arc<World>, position: Vector3<f64>, amount: u32) {
         Self::spawn_with_direction(world, position, Vector3::new(0.0, 0.0, 0.0), amount);
+    }
+
+    /// Spawns a single orb with `amount`, like vanilla `new ExperienceOrb(level, pos, Vec3.ZERO, amount)`.
+    pub fn spawn_single(world: &Arc<World>, position: Vector3<f64>, amount: u32) {
+        if amount == 0 {
+            return;
+        }
+        let orb = Arc::new(Self::new_with_direction(
+            world,
+            position,
+            Vector3::new(0.0, 0.0, 0.0),
+            amount,
+        ));
+        world.spawn_entity(orb);
     }
 
     fn new_with_direction(
@@ -138,7 +150,8 @@ impl ExperienceOrbEntity {
         let entity = &self.entity;
         let pos = entity.pos.load();
         let lost = self.following_player.get().is_none_or(|player| {
-            player.is_spectator()
+            player.get_entity().is_removed()
+                || player.is_spectator()
                 || player.get_entity().pos.load().squared_distance_to_vec(&pos) > 64.0
         });
         if lost {
@@ -294,9 +307,8 @@ impl EntityBase for ExperienceOrbEntity {
             .load()
             .is_space_empty(bounding_box.expand(-1.0e-7, -1.0e-7, -1.0e-7));
         self.entity.no_physics.store(no_physics, Ordering::Relaxed);
-        if entity.touching_water.load(Ordering::SeqCst) && entity.water_height.load() > 0.1 {
-            velo = apply_water_buoyancy(velo);
-        } else if !no_physics {
+        // TODO: isSubmergedIn
+        if !no_physics {
             velo.y -= self.get_gravity();
         }
 
@@ -306,12 +318,12 @@ impl EntityBase for ExperienceOrbEntity {
 
         entity.move_entity(caller, velo);
 
-        entity.tick_block_collisions(caller);
+        entity.apply_effects_from_blocks(caller);
 
         let on_ground = entity.on_ground.load(Ordering::Relaxed);
         let mut friction = Self::AIR_DRAG;
         if on_ground {
-            let pos = entity.get_pos_with_y_offset(f64::from(0.999_999f32)).0;
+            let pos = entity.get_on_pos_with_offset(0.999_999);
             let block = entity.world.load().get_block(&pos);
             friction *= block.slipperiness;
         }
@@ -348,13 +360,15 @@ impl EntityBase for ExperienceOrbEntity {
             return false;
         }
 
+        let event_world = self.entity.world.load_full();
         let mut event = crate::plugin::api::events::entity::entity_damage::EntityDamageEvent::new(
+            event_world.clone(),
             self.entity.entity_id,
             damage_type,
             amount,
         );
-        if let Some(server) = self.entity.world.load().server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut event);
+        if let Some(server) = event_world.server.upgrade() {
+            event = server.plugin_manager.fire_blocking(&server, event);
         }
         if event.cancelled {
             return false;
@@ -396,7 +410,7 @@ impl EntityBase for ExperienceOrbEntity {
         if can_pickup {
             player.living_entity.pickup(&self.entity, 1);
             self.entity.remove();
-            let amount = self.amount as i32;
+            let amount = i32::try_from(self.amount).unwrap_or(i32::MAX);
             let remaining = player.apply_mending_from_xp(amount);
             if remaining > 0 {
                 player.add_experience_points(remaining);
@@ -419,22 +433,6 @@ impl EntityBase for ExperienceOrbEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn water_buoyancy_lifts_sinking_orb_and_adds_horizontal_drag() {
-        let velocity = apply_water_buoyancy(Vector3::new(0.2, -0.03, -0.4));
-
-        assert!((velocity.x - 0.198).abs() < 1.0e-12);
-        assert!((velocity.y - -0.0295).abs() < 1.0e-12);
-        assert!((velocity.z - -0.396).abs() < 1.0e-12);
-    }
-
-    #[test]
-    fn water_buoyancy_stops_accelerating_at_upward_threshold() {
-        let velocity = apply_water_buoyancy(Vector3::new(0.0, 0.0598, 0.0));
-
-        assert_eq!(velocity.y, 0.06);
-    }
 
     #[test]
     fn unstuck_selects_nearest_free_center_and_leaves_enclosed_orbs_in_place() {

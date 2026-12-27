@@ -18,7 +18,6 @@ use pumpkin_protocol::{
         client::{
             chunk_radius_updated::CChunkRadiusUpdated, container_open::CContainerOpen,
             inventory_content::CInventoryContent, player_hotbar::CPlayerHotbar,
-            update_block::CUpdateBlock,
         },
         network_item::{
             ContainerName, FullContainerName, NetworkItemDescriptor, NetworkItemStackDescriptor,
@@ -56,19 +55,15 @@ use pumpkin_protocol::{
 use pumpkin_util::{GameMode, Hand, math::position::BlockPos, text::TextComponent};
 
 use pumpkin_inventory::Inventory;
-use pumpkin_world::world::BlockFlags;
 
 use crate::{
     block::{BlockHitResult, registry::BlockActionResult},
-    entity::{
-        EntityBase,
-        player::{MINE_BLOCK_EXHAUSTION, Player},
-    },
+    entity::{EntityBase, player::Player},
     net::{DisconnectReason, bedrock::BedrockClient},
     plugin::player::{
         item_held::PlayerItemHeldEvent,
         player_chat::PlayerChatEvent,
-        player_command_send::PlayerCommandSendEvent,
+        player_command_preprocess::PlayerCommandPreprocessEvent,
         player_interact_entity_event::PlayerInteractEntityEvent,
         player_interact_event::{InteractAction, PlayerInteractEvent},
     },
@@ -246,6 +241,7 @@ pub mod request_ability;
 pub mod request_chunk_radius;
 pub mod respawn;
 pub mod set_local_player_as_initialized;
+pub mod show_credits;
 pub mod stonecutter;
 
 #[cfg(test)]

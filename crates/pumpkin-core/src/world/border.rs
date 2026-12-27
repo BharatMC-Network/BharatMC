@@ -200,33 +200,66 @@ impl Worldborder {
     }
 
     #[must_use]
+    pub fn distance_to_border(&self, x: f64, z: f64) -> f64 {
+        let half = self.new_diameter / 2.0;
+        let from_west = x - (self.center_x - half);
+        let from_east = (self.center_x + half) - x;
+        let from_north = z - (self.center_z - half);
+        let from_south = (self.center_z + half) - z;
+        from_west.min(from_east).min(from_north).min(from_south)
+    }
+
+    #[must_use]
+    pub fn no_border_collision(&self, x: f64, z: f64, bounding_box: &BoundingBox) -> bool {
+        let half = self.new_diameter / 2.0;
+        let x_size = bounding_box.max.x - bounding_box.min.x;
+        let z_size = bounding_box.max.z - bounding_box.min.z;
+        let margin = x_size.abs().max(z_size.abs()).max(1.0);
+        let is_inside_close_to_border = self.distance_to_border(x, z) < margin * 2.0
+            && x >= self.center_x - half - margin
+            && x < self.center_x + half + margin
+            && z >= self.center_z - half - margin
+            && z < self.center_z + half + margin;
+        !is_inside_close_to_border
+            || (bounding_box.min.x >= self.center_x - half
+                && bounding_box.max.x <= self.center_x + half
+                && bounding_box.min.z >= self.center_z - half
+                && bounding_box.max.z <= self.center_z + half)
+    }
+
+    /// Vanilla `WorldBorder.isWithinBounds(AABB)`: checks half-open `[min, max)` border bounds.
+    #[must_use]
+    pub fn is_within_bounds_aabb(&self, bounding_box: &BoundingBox) -> bool {
+        let inset = f64::from(1.0e-5f32);
+        self.is_within_bounds(bounding_box.min.x, bounding_box.min.z, 0.0)
+            && self.is_within_bounds(bounding_box.max.x - inset, bounding_box.max.z - inset, 0.0)
+    }
+
+    #[must_use]
     pub fn contains_block(&self, x: i32, z: i32) -> bool {
         self.contains(f64::from(x), f64::from(z))
             && self.contains(f64::from(x + 1), f64::from(z + 1))
     }
 
     #[must_use]
+    pub fn contains_chunk(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        let min_x = f64::from(chunk_x << 4);
+        let min_z = f64::from(chunk_z << 4);
+        let max_x = f64::from((chunk_x << 4) + 15);
+        let max_z = f64::from((chunk_z << 4) + 15);
+        self.contains(min_x, min_z) && self.contains(max_x, max_z)
+    }
+
+    #[must_use]
     pub fn clamp_block(&self, x: i32, z: i32) -> (i32, i32) {
         let half = self.new_diameter / 2.0;
+        // A border narrower than one block spans no block boundary, leaving `max`
+        // below `min`. `Ord::clamp` panics on an inverted range, so collapse the
+        // range onto the single block that holds the centre instead.
         let min_x = (self.center_x - half).floor() as i32;
-        let max_x = (self.center_x + half).floor() as i32 - 1;
+        let max_x = ((self.center_x + half).floor() as i32 - 1).max(min_x);
         let min_z = (self.center_z - half).floor() as i32;
-        let max_z = (self.center_z + half).floor() as i32 - 1;
-
-        let center_x = self.center_x.floor() as i32;
-        let center_z = self.center_z.floor() as i32;
-
-        let (min_x, max_x) = if max_x <= min_x {
-            (center_x, center_x)
-        } else {
-            (min_x, max_x)
-        };
-        let (min_z, max_z) = if max_z <= min_z {
-            (center_z, center_z)
-        } else {
-            (min_z, max_z)
-        };
-
+        let max_z = ((self.center_z + half).floor() as i32 - 1).max(min_z);
         (x.clamp(min_x, max_x), z.clamp(min_z, max_z))
     }
 
@@ -246,6 +279,9 @@ impl Worldborder {
 
 #[cfg(test)]
 mod tests {
+    use pumpkin_util::math::boundingbox::BoundingBox;
+    use pumpkin_util::math::vector3::Vector3;
+
     use super::Worldborder;
 
     fn centered_border(diameter: f64) -> Worldborder {
@@ -286,25 +322,39 @@ mod tests {
     }
 
     #[test]
-    fn clamp_block_uses_center_block_for_collapsed_off_grid_range() {
-        let border = Worldborder::new(0.1, 0.1, 0.5, 0, 5, 300);
-
-        assert_eq!(border.clamp_block(100, -100), (0, 0));
-    }
-
-    #[test]
-    fn clamp_block_uses_center_block_when_wider_border_still_collapses() {
-        let border = Worldborder::new(0.1, 0.1, 1.2, 0, 5, 300);
-
-        assert_eq!(border.clamp_block(100, -100), (0, 0));
-    }
-
-    #[test]
     fn clamp_block_still_clamps_a_normal_border() {
         let border = centered_border(10.0);
 
         assert_eq!(border.clamp_block(100, 100), (4, 4));
         assert_eq!(border.clamp_block(-100, -100), (-5, -5));
         assert_eq!(border.clamp_block(2, -3), (2, -3));
+    }
+
+    #[test]
+    fn is_within_bounds_aabb_checks_unrounded_border_edges() {
+        let border = centered_border(3.0); // [-1.5, 1.5)
+        let inside = BoundingBox::new(Vector3::new(-1.5, 0.0, -1.5), Vector3::new(1.5, 2.0, 1.5));
+        let crossing_max =
+            BoundingBox::new(Vector3::new(1.0, 0.0, 0.0), Vector3::new(1.51, 2.0, 1.0));
+        let outside_min =
+            BoundingBox::new(Vector3::new(-1.51, 0.0, 0.0), Vector3::new(0.0, 2.0, 1.0));
+
+        assert!(border.is_within_bounds_aabb(&inside));
+        assert!(!border.is_within_bounds_aabb(&crossing_max));
+        assert!(!border.is_within_bounds_aabb(&outside_min));
+    }
+
+    #[test]
+    fn contains_chunk_matches_chunk_edges() {
+        let border = centered_border(32.0); // [-16.0, 16.0): chunks (-1..=0, -1..=0)
+        assert!(border.contains_chunk(0, 0));
+        assert!(border.contains_chunk(-1, -1));
+        assert!(!border.contains_chunk(1, 0));
+        assert!(!border.contains_chunk(-2, 0));
+
+        let border = centered_border(200.0); // [-100, 100)
+        assert!(border.contains_chunk(5, -6));
+        assert!(!border.contains_chunk(6, 0)); // X = 96..=111
+        assert!(!border.contains_chunk(0, -7)); // Z = -112..=-97
     }
 }

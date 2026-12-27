@@ -72,15 +72,13 @@ impl ItemBehaviour for PlaceOnWaterBlockItem {
 
         let hit_block = world.get_block(&hit_pos);
         let hit_fluid = world.get_fluid(&hit_pos);
+        // LilyPadBlock / FrogspawnBlock.mayPlaceOn
         let can_support = if item.id == Item::LILY_PAD.id {
             hit_fluid.has_tag(&tag::Fluid::MINECRAFT_SUPPORTS_LILY_PAD)
-                || hit_block.has_tag(&tag::Fluid::MINECRAFT_SUPPORTS_LILY_PAD)
                 || hit_block.has_tag(&tag::Block::MINECRAFT_SUPPORTS_LILY_PAD)
         } else {
             hit_fluid.has_tag(&tag::Fluid::MINECRAFT_SUPPORTS_FROGSPAWN)
                 || hit_block.has_tag(&tag::Block::MINECRAFT_SUPPORTS_FROGSPAWN)
-                || *hit_fluid == Fluid::WATER
-                || hit_block == &Block::WATER
         };
         if !can_support {
             return;
@@ -92,13 +90,26 @@ impl ItemBehaviour for PlaceOnWaterBlockItem {
             (&Block::FROGSPAWN, Sound::BlockFrogspawnPlace)
         };
 
-        world.set_block_state(
-            &above_pos,
-            placed_block.default_state.id,
-            BlockFlags::NOTIFY_ALL,
-        );
+        if world
+            .set_block_state_if(
+                &above_pos,
+                placed_block.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+                |current| current == above_state.id,
+            )
+            .is_none()
+        {
+            return;
+        }
         world.play_sound(sound, SoundCategory::Blocks, &above_pos.to_f64());
-        world.emit_game_event(GameEvent::BlockPlace.name(), above_pos.to_f64());
+        world.emit_game_event_with_context(
+            GameEvent::BlockPlace.name(),
+            above_pos.to_centered_f64(),
+            &crate::world::game_event::GameEventContext::new(
+                Some(player),
+                Some(world.get_block_state(&above_pos)),
+            ),
+        );
 
         let mut stack = player.inventory.get_stack_in_hand(hand);
         if !stack.is_empty() && stack.item.id == item.id {

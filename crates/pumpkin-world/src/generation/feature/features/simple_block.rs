@@ -53,7 +53,7 @@ impl SimpleBlockFeature {
                     || state.is_waterlogged()
                     || matches!(
                         Fluid::from_state_id(state.id),
-                        Some(f) if *f == Fluid::WATER || *f == Fluid::FLOWING_WATER
+                        Some(f) if f.matches_type(&Fluid::WATER)
                     );
                 let above_is_water = Self::is_water_at(chunk, &above_pos);
                 if state_is_water != above_is_water || !above_state.replaceable() {
@@ -79,6 +79,11 @@ impl SimpleBlockFeature {
                 upper_props.half = DoubleBlockHalf::Upper;
                 chunk.set_block_state(&above_pos.0, upper_props.to_state_id(block).to_state());
             }
+        } else if matches!(
+            block.id,
+            BlockId::SCULK_CATALYST | BlockId::SCULK_SHRIEKER | BlockId::POTENT_SULFUR
+        ) {
+            chunk.set_feature_block(pos, state);
         } else if block.id == BlockId::PALE_MOSS_CARPET {
             Self::place_pale_moss_carpet(chunk, pos, random);
         } else {
@@ -92,7 +97,7 @@ impl SimpleBlockFeature {
         id.is_waterlogged()
             || matches!(
                 Fluid::from_state_id(id),
-                Some(f) if *f == Fluid::WATER || *f == Fluid::FLOWING_WATER
+                Some(f) if f.matches_type(&Fluid::WATER)
             )
     }
 

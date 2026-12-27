@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use crate::block::entities::bed::BedBlockEntity;
+use crate::entity::passive::villager::VillagerEntity;
 use crate::world::{Explosion, ExplosionInteraction};
 use pumpkin_data::block_properties::BedPart;
 use pumpkin_data::damage::DamageType;
@@ -21,7 +22,6 @@ use crate::block::{
     OnPlaceArgs, OnStateReplacedArgs, PathComputationType, PlacedArgs,
 };
 use crate::entity::dismount_helper;
-use crate::entity::passive::villager::VillagerEntity;
 use crate::entity::{Entity, EntityBase, player::Player};
 use crate::world::World;
 use pumpkin_data::HorizontalFacingExt;
@@ -221,8 +221,8 @@ impl BedBlock {
             (position.offset(bed_props.facing.to_offset()), *position)
         };
 
-        // Explode if bed rule explodes (EnvironmentAttributes.BED_RULE)
-        if world.dimension.bed_rule.explodes {
+        // BedRule.destroyOnUse: BedBlock explodes
+        if world.dimension.bed_rule.destroy_on_use {
             world.break_block(&bed_head_pos, None, BlockFlags::SKIP_DROPS);
             world.break_block(&bed_foot_pos, None, BlockFlags::SKIP_DROPS);
 
@@ -268,24 +268,21 @@ impl BedBlock {
 
         // Make sure the bed is not occupied
         if bed_props.occupied {
-            // Mirrors AbstractBedBlock#kickVillagerOutOfBed: wake a sleeping villager
-            // occupying the bed instead of showing the occupied message to the player.
+            // Mirror `AbstractBedBlock#kickVillagerOutOfBed()` by waking a sleeping
+            // villager from an occupied bed.
+            //
+            // PARITY BUG: wakes the first villager within the registry order inside
+            // the bounding box; even if that village is asleep in an adjacent bed.
             let bed_box = BoundingBox::from_block(&bed_head_pos);
-            let mut kicked_villager = false;
-            for entity in
-                world.get_entities_of_type_at_box(&bed_box, |t| t == &EntityType::VILLAGER)
-            {
-                let Some(villager) = entity.cast_any().downcast_ref::<VillagerEntity>() else {
-                    continue;
-                };
-                if villager.is_sleeping() {
-                    villager.wake_up();
-                    kicked_villager = true;
-                    break;
-                }
-            }
-
-            if !kicked_villager {
+            let entities =
+                world.get_entities_of_type_at_box(&bed_box, |e| e == &EntityType::VILLAGER);
+            let villager = entities
+                .iter()
+                .filter_map(|e| e.cast_any().downcast_ref::<VillagerEntity>())
+                .find(|v| v.is_sleeping());
+            if let Some(villager) = villager {
+                villager.wake_up();
+            } else {
                 player.send_system_message_raw(
                     &pumpkin_macros::translate_cross!(
                         translation::java::BLOCK_MINECRAFT_BED_OCCUPIED,
@@ -374,7 +371,7 @@ impl BedBlock {
                     player.clone(),
                     bed_head_pos,
                 );
-            server.plugin_manager.fire_blocking(&server, &mut event);
+            event = server.plugin_manager.fire_blocking(&server, event);
             if event.cancelled {
                 return BlockActionResult::SuccessServer;
             }
@@ -396,6 +393,29 @@ impl BedBlock {
 }
 
 impl BedBlock {
+    pub(crate) fn stand_up(
+        entity: &Entity,
+        world: &World,
+        bed_pos: &BlockPos,
+        state_id: BlockStateId,
+    ) {
+        const STAND_UP_HEIGHT: f64 = 0.1;
+        let facing = BedProperties::from_state_id(state_id)
+            .facing
+            .to_block_direction();
+        let stand_up = Self::find_stand_up_position(
+            entity.entity_type,
+            world,
+            bed_pos,
+            facing,
+            entity.yaw.load(),
+        )
+        .unwrap_or_else(|| bed_pos.up().to_f64().add_raw(0.0, STAND_UP_HEIGHT, 0.0));
+        let yaw = dismount_helper::look_at_yaw(stand_up, bed_pos);
+        entity.set_pos(stand_up);
+        entity.set_rotation(yaw, 0.0);
+    }
+
     pub fn find_stand_up_position(
         entity_type: &'static EntityType,
         world: &World,
@@ -418,6 +438,14 @@ impl BedBlock {
                 || find_stand_up_position_at_offset(entity_type, world, pos, &offsets, false),
             )
         }
+    }
+
+    /// Vanilla `AbstractBedBlock.getSleepHeight`: the top of the bed's shape, if it has one.
+    pub(crate) fn get_sleep_height(state: &BlockState) -> Option<f64> {
+        state
+            .get_block_collision_shapes()
+            .map(|shape| shape.max.y)
+            .reduce(f64::max)
     }
 
     pub fn set_occupied(

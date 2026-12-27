@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use crate::block::blocks::tnt::TNTBlock;
 use crate::block::{
-    BlockBehaviour, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
-    OnEntityCollisionArgs, OnScheduledTickArgs, PlacedArgs,
+    BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnEntityCollisionArgs,
+    OnScheduledTickArgs, PlacedArgs,
 };
 use crate::world::World;
 use crate::world::portal::nether::NetherPortal;
@@ -132,18 +132,15 @@ impl FireBlock {
         }
         let odds = Self::get_burn_odds(block);
         if rand::rng().random_range(0..chance) < odds {
-            if let Some(server) = world.server.upgrade() {
-                let mut event = crate::plugin::api::events::block::block_burn::BlockBurnEvent {
-                    world: world.clone(),
-                    igniting_block: &Block::FIRE,
-                    block,
-                    block_pos: *pos,
-                    cancelled: false,
-                };
-                server.plugin_manager.fire_blocking(&server, &mut event);
-                if event.cancelled {
-                    return;
-                }
+            let event = crate::plugin::api::events::block::block_burn::BlockBurnEvent {
+                world: world.clone(),
+                igniting_block: &Block::FIRE,
+                block,
+                block_pos: *pos,
+                cancelled: false,
+            };
+            if world.fire_block_event(pos, block, event).is_none() {
+                return;
             }
             let old_block = block;
             if rand::rng().random_range(0..(age + 10) as i32) < 5
@@ -209,7 +206,7 @@ impl BlockBehaviour for FireBlock {
             position: args.position,
             direction: None,
             player: None,
-            use_item_on: None,
+            place_context: None,
         }) {
             let age = FireProperties::from_state_id(args.state_id).age;
             let state_id = self.get_state_for_position(args.world, args.block, args.position);
@@ -251,9 +248,13 @@ impl BlockBehaviour for FireBlock {
             position: pos,
             direction: None,
             player: None,
-            use_item_on: None,
+            place_context: None,
         }) {
-            world.set_block_state(pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+            world.set_block_state(
+                pos,
+                Block::AIR.default_state.id,
+                BlockFlags::NOTIFY_NEIGHBORS,
+            );
             return;
         }
 
@@ -281,7 +282,11 @@ impl BlockBehaviour for FireBlock {
         if !infiniburn && Self::is_near_rain(world.as_ref(), pos) {
             let rain_chance = 0.2 + (age as f32) * 0.03;
             if rand::random::<f32>() < rain_chance {
-                world.set_block_state(pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+                world.set_block_state(
+                    pos,
+                    Block::AIR.default_state.id,
+                    BlockFlags::NOTIFY_NEIGHBORS,
+                );
                 return;
             }
         }
@@ -313,6 +318,24 @@ impl BlockBehaviour for FireBlock {
                 world.set_block_state(pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
                 return;
             }
+        }
+
+        // Respect the `fire_spread_radius_around_player` gamerule before burning or spreading.
+        // -1 = unlimited spread, 0 = disabled (no burn/spread), >0 = radius in blocks
+        let spread_radius = world
+            .level_info
+            .load()
+            .game_rules
+            .fire_spread_radius_around_player;
+        if spread_radius == 0 {
+            return;
+        }
+        if spread_radius > 0
+            && world
+                .get_closest_player(pos.to_centered_f64(), spread_radius as f64)
+                .is_none()
+        {
+            return;
         }
 
         // Burn adjacent blocks
@@ -359,14 +382,6 @@ impl BlockBehaviour for FireBlock {
             new_age,
         );
 
-        // Respect the `fire_spread_radius_around_player` gamerule.
-        // -1 = disabled (allow unlimited spread), 0 = disabled (no spread), >0 = radius in blocks
-        let spread_radius = world
-            .level_info
-            .load()
-            .game_rules
-            .fire_spread_radius_around_player;
-
         // Try to spread fire to nearby air blocks
         let difficulty = world.level_info.load().difficulty as i32;
         for xx in -1..=1 {
@@ -377,10 +392,6 @@ impl BlockBehaviour for FireBlock {
                         let ignite_odds = self.get_burn_chance(world, &offset_pos);
 
                         if ignite_odds > 0 {
-                            // Skip if spreding is disabled or if there are no players nearby
-                            if spread_radius == 0 {
-                                continue;
-                            }
                             if spread_radius != -1 {
                                 let center = offset_pos.to_centered_f64();
                                 if world
@@ -416,35 +427,35 @@ impl BlockBehaviour for FireBlock {
                                 new_fire_props.age = spread_age;
                                 let new_state_id = new_fire_props.to_state_id(&Block::FIRE);
 
-                                if let Some(server) = world.server.upgrade() {
-                                    let mut event = crate::plugin::api::events::block::block_spread::BlockSpreadEvent::new(
-                                        *pos,
-                                        offset_pos,
-                                        world.clone(),
-                                        new_state_id,
-                                    );
-                                    server.plugin_manager.fire_blocking(&server, &mut event);
-                                    if event.cancelled {
-                                        continue;
-                                    }
+                                let target_state_id = world.get_block_state_id(&offset_pos);
+                                let event = crate::plugin::api::events::block::block_spread::BlockSpreadEvent::new(
+                                    *pos,
+                                    offset_pos,
+                                    world.clone(),
+                                    new_state_id,
+                                );
+                                if world
+                                    .fire_block_event(
+                                        &offset_pos,
+                                        Block::from_state_id(target_state_id),
+                                        event,
+                                    )
+                                    .is_none()
+                                {
+                                    continue;
                                 }
 
-                                world.set_block_state(
+                                world.set_block_state_if(
                                     &offset_pos,
                                     new_state_id,
                                     BlockFlags::NOTIFY_NEIGHBORS,
+                                    |id| id == target_state_id,
                                 );
                             }
                         }
                     }
                 }
             }
-        }
-    }
-
-    fn broken(&self, args: BrokenArgs<'_>) {
-        {
-            FireBlockBase::broken(args.world, *args.position);
         }
     }
 }

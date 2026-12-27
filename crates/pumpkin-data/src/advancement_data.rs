@@ -222,6 +222,10 @@ pub enum AdvancementCondition {
     EnterBlock(&'static str),
     SlideDownBlock(&'static str),
     PlayerKilledEntity(EntityCondition),
+    PlayerKilledEntityWithDamage {
+        entity: EntityCondition,
+        killing_blow: DamageSourceCondition,
+    },
     BredAnimals(&'static BredAnimalsCondition),
     TameAnimal(EntityCondition),
     FilledBucket(&'static str),
@@ -239,7 +243,12 @@ pub enum AdvancementCondition {
     ThrownItemPickedUpByPlayer(EntityCondition),
     ItemUsedOnBlock(&'static ItemUsedOnBlockCondition),
     Location(&'static LocationCondition),
-    KilledByArrow,
+    KilledByArrow {
+        victims: &'static [EntityCondition],
+        unique_entity_types_min: Option<i64>,
+        unique_entity_types_max: Option<i64>,
+        fired_from_weapon: Option<ItemCondition>,
+    },
     SleptInBed,
     EntityKilledPlayer,
     UsedEnderEye,
@@ -273,6 +282,7 @@ pub enum AdvancementCondition {
     AvoidVibration,
     BeeNestDestroyed {
         block: Option<&'static str>,
+        item: Option<ItemCondition>,
         num_bees_inside: Option<i32>,
     },
     ChanneledLightning {
@@ -302,7 +312,10 @@ pub enum AdvancementCondition {
     StartedRiding(Option<EntityCondition>),
     SummonedEntity(EntityCondition),
     CrafterRecipeCrafted(&'static str),
-    EffectsChanged,
+    EffectsChanged {
+        effects: &'static [MobEffectCondition],
+        source: Option<EntityCondition>,
+    },
     SpearMobs {
         count: Option<i32>,
     },
@@ -331,7 +344,8 @@ pub struct ItemCondition {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EnchantmentCondition {
     pub enchantment: &'static str,
-    pub min_level: i64,
+    pub min_level: Option<i32>,
+    pub max_level: Option<i32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -374,7 +388,9 @@ pub struct EntityCondition {
     pub tag: Option<&'static str>,
     pub is_baby: Option<bool>,
     pub distance_horizontal_min: Option<f64>,
+    pub distance_horizontal_max: Option<f64>,
     pub distance_absolute_min: Option<f64>,
+    pub distance_absolute_max: Option<f64>,
     pub vehicle_type: Option<&'static str>,
     pub vehicle_tag: Option<&'static str>,
     pub passenger_type: Option<&'static str>,
@@ -382,6 +398,17 @@ pub struct EntityCondition {
     pub looking_at: Option<&'static str>,
     pub feet_item: Option<&'static str>,
     pub safe_armor_disallowed: Option<bool>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct MobEffectCondition {
+    pub effect: &'static str,
+    pub amplifier_min: Option<i32>,
+    pub amplifier_max: Option<i32>,
+    pub duration_min: Option<i32>,
+    pub duration_max: Option<i32>,
+    pub ambient: Option<bool>,
+    pub visible: Option<bool>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -399,6 +426,12 @@ pub struct DamageCondition {
     pub direct_entity: Option<&'static str>,
     pub dealt_min: Option<f64>,
     pub taken_min: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct DamageSourceCondition {
+    pub direct_entity: Option<&'static str>,
+    pub tags: &'static [(&'static str, bool)],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Default)]

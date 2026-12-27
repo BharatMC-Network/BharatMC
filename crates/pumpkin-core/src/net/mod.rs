@@ -1,17 +1,20 @@
 use crate::{
     entity::player::{ChatMode, Player},
-    net::{bedrock::BedrockClient, java::JavaClient},
+    net::{
+        bedrock::BedrockClient,
+        java::{Enqueued, JavaClient},
+    },
     server::Server,
 };
 use arc_swap::ArcSwap;
 use bytes::Bytes;
 use pumpkin_world::level::SyncChunk;
 use std::{
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     num::NonZero,
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -31,7 +34,7 @@ pub mod authentication;
 pub mod bedrock;
 pub mod chat;
 pub mod chunk_sender;
-pub use chunk_sender::{ChunkSendOutcome, ChunkSender};
+pub use chunk_sender::{ChunkSendOutcome, ChunkSender, DeliveryFailure, JavaCommit, JavaDelivery};
 pub mod java;
 pub mod lan_broadcast;
 pub mod packet_limiter;
@@ -133,19 +136,89 @@ pub fn decrement_pending_bytes(pending_bytes: &AtomicUsize, bytes: usize) {
     });
 }
 
-/// This is just a Wrapper for both Java & Bedrock connections
+// A translator owns its wire IDs. Its extras can replace the stale primary,
+// so only filter individual packets when the server knows their layout.
+fn stale_tracking_extras(
+    current_protocol: bool,
+    mut extras: Vec<Bytes>,
+    filter: impl FnMut(Bytes) -> Option<Bytes>,
+) -> impl Iterator<Item = Bytes> {
+    if !current_protocol {
+        extras.clear();
+    }
+    extras.into_iter().filter_map(filter)
+}
+
+/// Server-side connection state for a simulated player.
+#[derive(Default)]
+pub struct SimulatedPlayerClient {
+    list_visible: AtomicBool,
+    persistent: bool,
+}
+
+/// The connection used by a player.
 #[expect(clippy::large_enum_variant)]
 #[repr(C)]
 pub enum ClientPlatform {
     Java(JavaClient),
     Bedrock(Arc<BedrockClient>),
+    SimulatedPlayer(SimulatedPlayerClient),
 }
 
 impl ClientPlatform {
+    pub(crate) fn simulated_player(persistent: bool) -> Self {
+        Self::SimulatedPlayer(SimulatedPlayerClient {
+            persistent,
+            ..SimulatedPlayerClient::default()
+        })
+    }
+
+    pub(crate) fn spawn_pending(&self) -> bool {
+        self.java()
+            .is_some_and(|client| client.spawn_pending.load(Ordering::Acquire))
+    }
+
+    pub(crate) fn can_save_player_data(&self) -> bool {
+        let placement_finished = !self.spawn_pending()
+            || self
+                .java()
+                .is_some_and(|client| client.join_event.load() != java::JoinEventState::Pending);
+        placement_finished && self.should_persist_player_data()
+    }
+
+    pub(crate) const fn should_persist_player_data(&self) -> bool {
+        match self {
+            Self::SimulatedPlayer(client) => client.persistent,
+            Self::Java(_) | Self::Bedrock(_) => true,
+        }
+    }
+
+    pub(crate) fn visible_in_list(&self) -> bool {
+        match self {
+            Self::SimulatedPlayer(client) => client.list_visible.load(Ordering::Relaxed),
+            Self::Java(_) | Self::Bedrock(_) => true,
+        }
+    }
+
+    pub(crate) fn set_simulated_player_list_visible(&self, visible: bool) {
+        if let Self::SimulatedPlayer(client) = self {
+            client.list_visible.store(visible, Ordering::Relaxed);
+        }
+    }
+
     pub fn address(&self) -> SocketAddr {
         match self {
             Self::Java(java) => java.address,
             Self::Bedrock(bedrock) => bedrock.address,
+            Self::SimulatedPlayer(_) => SocketAddr::from(([127, 0, 0, 1], 0)),
+        }
+    }
+
+    /// Returns the client's network IP, if it has a connection.
+    pub(crate) fn remote_ip(&self) -> Option<IpAddr> {
+        match self {
+            Self::SimulatedPlayer(_) => None,
+            Self::Java(_) | Self::Bedrock(_) => Some(self.address().ip()),
         }
     }
 
@@ -174,19 +247,20 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.is_closed(),
             Self::Bedrock(bedrock) => bedrock.is_closed(),
+            Self::SimulatedPlayer(_) => false,
         }
     }
 
     pub fn java_version(&self) -> JavaMinecraftVersion {
         match self {
             Self::Java(java) => java.version.load(),
-            Self::Bedrock(_) => JavaMinecraftVersion::Unknown,
+            Self::Bedrock(_) | Self::SimulatedPlayer(_) => JavaMinecraftVersion::Unknown,
         }
     }
 
     pub fn bedrock_version(&self) -> BedrockMinecraftVersion {
         match self {
-            Self::Java(_) => BedrockMinecraftVersion::Unknown,
+            Self::Java(_) | Self::SimulatedPlayer(_) => BedrockMinecraftVersion::Unknown,
             Self::Bedrock(bedrock) => bedrock.version.load(),
         }
     }
@@ -195,6 +269,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.set_player(player),
             Self::Bedrock(bedrock) => bedrock.set_player(player),
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -202,6 +277,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.clear_player(),
             Self::Bedrock(bedrock) => bedrock.clear_player(),
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -210,6 +286,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.pending_bytes.load(Ordering::Relaxed),
             Self::Bedrock(bedrock) => bedrock.pending_bytes.load(Ordering::Relaxed),
+            Self::SimulatedPlayer(_) => 0,
         }
     }
 
@@ -221,6 +298,7 @@ impl ClientPlatform {
             Self::Bedrock(bedrock) => {
                 bedrock.try_enqueue_packet_data(packet_data);
             }
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -234,6 +312,7 @@ impl ClientPlatform {
             Self::Bedrock(bedrock) => {
                 bedrock.try_enqueue_packet_data_unobserved(packet_data);
             }
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -241,6 +320,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.await_close_interrupt().await,
             Self::Bedrock(bedrock) => bedrock.await_close_interrupt().await,
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -252,6 +332,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.spawn_task(task),
             Self::Bedrock(bedrock) => bedrock.spawn_task(task),
+            Self::SimulatedPlayer(_) => None,
         }
     }
 
@@ -271,6 +352,7 @@ impl ClientPlatform {
                     bedrock.enqueue_packet(data).await;
                 }
             }
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -281,15 +363,50 @@ impl ClientPlatform {
     ) {
         match self {
             Self::Java(java) => {
-                if let Ok(data) = java.serialize_packet(je_packet) {
-                    java.try_enqueue_packet(data);
-                }
+                java.try_send_packet(je_packet);
             }
             Self::Bedrock(bedrock) => {
                 if let Ok(data) = bedrock.serialize_packet(be_packet) {
-                    bedrock.try_enqueue_packet(data);
+                    bedrock.try_queue_packet_data(data);
                 }
             }
+            Self::SimulatedPlayer(_) => {}
+        }
+    }
+
+    pub(crate) fn try_enqueue_transfer(&self, host: &str, port: u16) -> Enqueued {
+        self.try_enqueue_editioned_tracked(
+            &pumpkin_protocol::java::client::play::CTransfer::new(host, i32::from(port).into()),
+            &pumpkin_protocol::bedrock::client::transfer::CTransfer::new(
+                host.to_owned(),
+                port,
+                false,
+            ),
+        )
+    }
+
+    pub(crate) fn try_enqueue_editioned_tracked<J: ClientPacket, B: BClientPacket>(
+        &self,
+        java_packet: &J,
+        bedrock_packet: &B,
+    ) -> Enqueued {
+        match self {
+            Self::Java(java) => java
+                .serialize_packet(java_packet)
+                .map_or(Enqueued::Dropped, |data| {
+                    java.try_enqueue_packet_data_tracked(data, None)
+                }),
+            Self::Bedrock(bedrock) => {
+                if bedrock
+                    .serialize_packet(bedrock_packet)
+                    .is_ok_and(|data| bedrock.try_queue_packet_data(data))
+                {
+                    Enqueued::Queued
+                } else {
+                    Enqueued::Dropped
+                }
+            }
+            Self::SimulatedPlayer(_) => Enqueued::Dropped,
         }
     }
 
@@ -297,6 +414,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.enqueue_packet(packet_data).await,
             Self::Bedrock(bedrock) => bedrock.enqueue_packet(packet_data).await,
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -304,6 +422,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.try_enqueue_packet(packet_data),
             Self::Bedrock(bedrock) => bedrock.try_enqueue_packet(packet_data),
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -313,8 +432,11 @@ impl ClientPlatform {
 
     pub fn enqueue_spawn_packet(&self, entity: &Arc<dyn crate::entity::EntityBase>) {
         match self {
-            Self::Java(java) => entity.send_java_spawn_packet(java),
-            Self::Bedrock(bedrock) => entity.send_bedrock_spawn_packet(bedrock),
+            Self::Java(java) => {
+                entity.send_java_spawn_packets(java, &mut |data| java.try_enqueue_packet(data));
+            }
+            Self::Bedrock(bedrock) => bedrock.enqueue_spawn_packet(entity.as_ref()),
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -323,6 +445,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.send_chunks(chunks).await,
             Self::Bedrock(bedrock) => bedrock.send_chunks(chunks, None).await,
+            Self::SimulatedPlayer(_) => ChunkSendOutcome::default(),
         }
     }
 
@@ -330,6 +453,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.send_packet_now(packet_data).await,
             Self::Bedrock(bedrock) => bedrock.send_game_packet(packet_data).await,
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -349,6 +473,7 @@ impl ClientPlatform {
                     bedrock.send_game_packet(data).await;
                 }
             }
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -360,6 +485,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.try_kick(message),
             Self::Bedrock(bedrock) => bedrock.try_kick(reason, message.clone().get_text()),
+            Self::SimulatedPlayer(_) => {}
         }
     }
 
@@ -367,6 +493,7 @@ impl ClientPlatform {
         match self {
             Self::Java(java) => java.kick(message).await,
             Self::Bedrock(bedrock) => bedrock.kick(reason, message.get_text()).await,
+            Self::SimulatedPlayer(_) => {}
         }
     }
 }
@@ -466,6 +593,12 @@ pub enum EncryptionError {
     NoPendingVerifyToken,
     #[error("verify token does not match")]
     VerifyTokenMismatch,
+    #[error("no key exchange is pending")]
+    NoPendingKeyExchange,
+    #[error("client sent an invalid public key")]
+    InvalidClientKey,
+    #[error("key exchange signature does not match")]
+    SignatureMismatch,
 }
 
 fn is_valid_player_name(name: &str) -> bool {

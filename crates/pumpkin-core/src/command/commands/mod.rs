@@ -17,6 +17,9 @@ mod clone;
 mod compute;
 mod damage;
 mod data;
+pub(crate) use data::{
+    DataAccessor, EntityDataAccessor, StorageDataAccessor, snbt_colorful_display,
+};
 mod datapack;
 mod debug;
 pub mod defaultgamemode;
@@ -48,6 +51,7 @@ mod op;
 mod pardon;
 mod pardonip;
 mod particle;
+mod perf;
 mod place;
 mod playsound;
 mod plugin;
@@ -123,6 +127,7 @@ pub fn default_dispatcher(
     help::register(&mut dispatcher, registry);
     kill::register(&mut dispatcher, registry);
     op::register(&mut dispatcher, registry);
+    perf::register(&mut dispatcher, registry);
     place::register(&mut dispatcher, registry);
     random::register(&mut dispatcher, registry);
     list::register(&mut dispatcher, registry);
@@ -303,7 +308,7 @@ fn register_permissions(registry: &PermissionRegistry) {
         .register_permission(Permission::new(
             "minecraft:command.selector",
             "Allows a player to use selector variables",
-            PermissionDefault::Allow,
+            PermissionDefault::Op(PermissionLvl::Two),
         ))
         .unwrap_or_else(|e| tracing::warn!("{e}"));
     // Checked with vanilla's isOp mapped to level One, see `NBT_PLACE_PERMISSION`.

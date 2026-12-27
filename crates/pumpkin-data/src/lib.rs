@@ -233,6 +233,15 @@ pub mod placed_feature;
 #[path = "generated/configured_feature.rs"]
 pub mod configured_feature;
 
+#[rustfmt::skip]
+#[path = "generated/game_version.rs"]
+pub mod game_version;
+
+#[cfg(feature = "packet")]
+#[rustfmt::skip]
+#[path = "generated/command_registry.rs"]
+pub mod command_registry;
+
 #[cfg(feature = "scoreboard")]
 #[rustfmt::skip]
 #[path = "generated/scoreboard_slot.rs"]
@@ -244,14 +253,17 @@ pub mod scoreboard;
 pub mod damage;
 
 #[cfg(feature = "fluid")]
-#[rustfmt::skip]
-#[path = "generated/fluid.rs"]
 pub mod fluid;
 
 #[cfg(feature = "block")]
 #[rustfmt::skip]
 #[path = "generated/block.rs"]
 pub mod block_properties;
+
+#[cfg(feature = "block")]
+#[rustfmt::skip]
+#[path = "generated/infested_blocks.rs"]
+mod infested_blocks;
 
 #[cfg(feature = "bedrock_creative")]
 #[rustfmt::skip]
@@ -304,11 +316,6 @@ pub mod suspicious_effects;
 #[path = "generated/effect.rs"]
 pub mod effect;
 
-#[cfg(feature = "effect")]
-#[rustfmt::skip]
-#[path = "generated/status_effect.rs"]
-pub mod status_effect;
-
 #[cfg(feature = "structures")]
 #[rustfmt::skip]
 #[path = "generated/structures.rs"]
@@ -338,6 +345,16 @@ pub mod structure_template;
 #[rustfmt::skip]
 #[path = "generated/test_instance.rs"]
 pub mod test_instance;
+
+#[cfg(feature = "test_environment")]
+#[rustfmt::skip]
+#[path = "generated/test_environment.rs"]
+pub mod test_environment;
+
+#[cfg(feature = "test_function")]
+#[rustfmt::skip]
+#[path = "generated/test_function.rs"]
+pub mod test_function;
 
 #[cfg(feature = "painting_variant")]
 #[rustfmt::skip]
@@ -473,6 +490,8 @@ pub mod block_rotation;
 pub mod block_state;
 #[cfg(feature = "block")]
 mod blocks;
+#[cfg(feature = "block")]
+pub mod speleothem;
 
 #[cfg(feature = "block")]
 pub use block_direction::{BlockDirection, FacingExt, HorizontalFacingExt};
@@ -537,6 +556,9 @@ pub mod entity_variant;
 #[rustfmt::skip]
 #[path = "generated/block_transformer.rs"]
 pub mod block_transformer;
+
+#[path = "generated/dispense_behavior.rs"]
+pub mod dispense_behavior;
 
 #[cfg(all(test, feature = "block_transformer"))]
 mod block_transformer_tests {
