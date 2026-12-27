@@ -959,6 +959,14 @@ impl VanillaGenerator {
     }
 
     #[must_use]
+    pub fn estimate_spawn_y(&self, block_x: i32, block_z: i32) -> i32 {
+        let mut cache = rustc_hash::FxHashMap::default();
+        self.sample_surface_height(block_x, block_z, &mut cache)
+            .max(self.settings.sea_level)
+            + 1
+    }
+
+    #[must_use]
     pub fn find_spawn_position(&self) -> pumpkin_util::math::position::BlockPos {
         if self.settings.spawn_target.is_empty() {
             return pumpkin_util::math::position::BlockPos::ZERO;

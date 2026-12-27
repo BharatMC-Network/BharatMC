@@ -262,7 +262,7 @@ impl Server {
 
         let block_registry = super::block::registry::default_registry();
 
-        let level_info = match AnvilLevelInfo.read_world_info(&world_path) {
+        let (level_info, created_new_world) = match AnvilLevelInfo.read_world_info(&world_path) {
             Ok(mut level_info) => {
                 DatapackManager::configure_world_packs(&world_path, &mut level_info, false);
                 let dat_path = world_path.join(LEVEL_DAT_FILE_NAME);
@@ -272,7 +272,7 @@ impl Server {
                         warn!("Failed to create backup {LEVEL_DAT_BACKUP_FILE_NAME}: {err}");
                     }
                 }
-                level_info
+                (level_info, false)
             }
             Err(WorldInfoError::InfoNotFound) => {
                 warn!(
@@ -295,7 +295,7 @@ impl Server {
                 };
                 DatapackManager::configure_world_packs(&world_path, &mut default_data, true);
                 AnvilLevelInfo.write_world_info(&default_data, &world_path)?;
-                default_data
+                (default_data, true)
             }
             Err(
                 error @ (WorldInfoError::UnsupportedDataVersion(_)
@@ -606,6 +606,35 @@ impl Server {
 
         server.worlds.store(Arc::new(worlds_vec));
 
+        #[cfg(not(test))]
+        if created_new_world {
+            let spawn_world = server.find_respawn_dimension();
+            let (spawn_x, spawn_y, spawn_z) = {
+                let info = spawn_world.level_info.load();
+                (info.spawn_x, info.spawn_y, info.spawn_z)
+            };
+            let chunk_pos = pumpkin_util::math::vector2::Vector2::new(spawn_x >> 4, spawn_z >> 4);
+            spawn_world
+                .level
+                .get_or_fetch_chunk(chunk_pos, |_| ())
+                .await;
+            let resolved_y = spawn_world.spawn_y_at(
+                pumpkin_util::math::vector2::Vector2::new(spawn_x, spawn_z),
+                spawn_y,
+            );
+            if resolved_y != spawn_y {
+                let mut updated = (**server.level_info.load()).clone();
+                updated.spawn_y = resolved_y;
+                let updated = Arc::new(updated);
+                server.level_info.store(updated.clone());
+                if let Err(err) = AnvilLevelInfo.write_world_info(&updated, &world_path) {
+                    warn!("Failed to persist resolved spawn Y to {LEVEL_DAT_FILE_NAME}: {err}");
+                }
+            }
+        }
+        #[cfg(test)]
+        let _ = created_new_world;
+
         info!("All worlds loaded successfully.");
 
         let source = crate::command::CommandSender::Console.into_source(&server);
@@ -826,7 +855,12 @@ impl Server {
                     let spawn = world_gen.find_spawn_position();
                     info.spawn_dimension = dimension.minecraft_name.to_string();
                     info.spawn_x = spawn.0.x;
-                    info.spawn_y = spawn.0.y;
+                    info.spawn_y = match world_gen.as_ref() {
+                        WorldGenerator::Noise(noise_gen) => {
+                            noise_gen.estimate_spawn_y(spawn.0.x, spawn.0.z)
+                        }
+                        _ => spawn.0.y,
+                    };
                     info.spawn_z = spawn.0.z;
                     self.world_info_writer
                         .write_world_info(&info, &folder.root_folder)

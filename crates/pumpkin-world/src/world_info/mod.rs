@@ -633,6 +633,7 @@ impl LevelData {
         let spawn_pos = generator.find_spawn_position();
         data.spawn_x = spawn_pos.0.x;
         data.spawn_z = spawn_pos.0.z;
+        data.spawn_y = generator.estimate_spawn_y(spawn_pos.0.x, spawn_pos.0.z);
         data
     }
 
@@ -900,6 +901,20 @@ mod tests {
         assert_eq!(
             void.settings.structure_overrides_vec(),
             Some(Vec::<String>::new())
+        );
+    }
+
+    #[test]
+    fn from_world_generator_sets_surface_spawn_y() {
+        use crate::generation::generator::{GeneratorInit, VanillaGenerator};
+
+        let seed = Seed(123_456_789);
+        let generator = VanillaGenerator::new(seed, pumpkin_data::dimension::Dimension::OVERWORLD);
+        let data = LevelData::from_world_generator(seed, &generator);
+        assert_ne!(data.spawn_y, DEFAULT_SPAWN_Y);
+        assert_eq!(
+            data.spawn_y,
+            generator.estimate_spawn_y(data.spawn_x, data.spawn_z)
         );
     }
 }
