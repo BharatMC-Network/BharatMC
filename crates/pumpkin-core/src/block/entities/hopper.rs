@@ -387,6 +387,55 @@ impl HopperBlockEntity {
         Ok(false)
     }
 
+    pub(crate) fn try_take_from_source_with_event(
+        world: &Arc<World>,
+        source_pos: BlockPos,
+        target_pos: BlockPos,
+        into: &dyn Inventory,
+        source: &dyn Inventory,
+    ) -> bool {
+        // An empty container has nothing to take, skip reading every slot.
+        if source.is_empty() {
+            return false;
+        }
+        let direction = BlockDirection::Down;
+        for n in 0..Self::slot_count(source, direction) {
+            let i = Self::slot_at(source, direction, n);
+            let item = source.get_stack(i);
+            if item.is_empty()
+                || !Self::can_take_item_from_container(into, source, &item, i, direction)
+            {
+                continue;
+            }
+            if world.cancelled_by_plugin(|| {
+                InventoryMoveItemEvent::new(
+                    world.clone(),
+                    source_pos,
+                    target_pos,
+                    item.item.registry_key.to_string(),
+                    u32::from(Self::take_count(source, &item)),
+                )
+            }) {
+                continue;
+            }
+            // Again after the event: a handler may have filled the target, and taking a
+            // record that can't fit would stop the song for nothing.
+            if !Self::can_take_item_from_container(into, source, &item, i, direction) {
+                continue;
+            }
+            match Self::transfer_one(source, i, &item, into) {
+                Ok(true) => return true,
+                Ok(false) => {}
+                Err(leftover) => {
+                    // Concurrent insert filled the slot, drop the item, never void it.
+                    let pos = source_pos.to_centered_f64();
+                    world.scatter_stack(pos.x, pos.y, pos.z, leftover);
+                }
+            }
+        }
+        false
+    }
+
     /// Returns whether any of the approved items moved, restoring the remainder to the source.
     fn transfer_one(
         source: &dyn Inventory,
@@ -431,7 +480,6 @@ impl HopperBlockEntity {
             .all(|item| !item.is_empty() && item.item_count == item.get_max_stack_size())
     }
 
-    #[allow(clippy::too_many_lines)]
     fn suck_in_items(&self, world: &Arc<World>) -> bool {
         let pos_up = &self.position.up();
         if world.cancelled_by_plugin(|| HopperInventorySearchEvent::new(self.position, *pos_up)) {
@@ -439,58 +487,13 @@ impl HopperBlockEntity {
         }
 
         if let Some(container) = Self::get_container_at(world, pos_up) {
-            // An empty container has nothing to take, skip reading every slot.
-            if container.is_empty() {
-                return false;
-            }
-            let direction = BlockDirection::Down;
-            for n in 0..Self::slot_count(container.as_ref(), direction) {
-                let i = Self::slot_at(container.as_ref(), direction, n);
-                let item = container.get_stack(i);
-                if item.is_empty()
-                    || !Self::can_take_item_from_container(
-                        self,
-                        container.as_ref(),
-                        &item,
-                        i,
-                        direction,
-                    )
-                {
-                    continue;
-                }
-                if world.cancelled_by_plugin(|| {
-                    InventoryMoveItemEvent::new(
-                        world.clone(),
-                        *pos_up,
-                        self.position,
-                        item.item.registry_key.to_string(),
-                        u32::from(Self::take_count(container.as_ref(), &item)),
-                    )
-                }) {
-                    continue;
-                }
-                // Again after the event: a handler may have filled this hopper, and taking a
-                // record that can't fit would stop the song for nothing.
-                if !Self::can_take_item_from_container(
-                    self,
-                    container.as_ref(),
-                    &item,
-                    i,
-                    direction,
-                ) {
-                    continue;
-                }
-                match Self::transfer_one(container.as_ref(), i, &item, self) {
-                    Ok(true) => return true,
-                    Ok(false) => {}
-                    Err(leftover) => {
-                        // Concurrent insert filled the slot, drop the item, never void it.
-                        let pos = pos_up.to_centered_f64();
-                        world.scatter_stack(pos.x, pos.y, pos.z, leftover);
-                    }
-                }
-            }
-            return false;
+            return Self::try_take_from_source_with_event(
+                world,
+                *pos_up,
+                self.position,
+                self,
+                container.as_ref(),
+            );
         }
         let (block, state) = world.get_block_and_state(pos_up);
         if !state.is_full_cube() || block.has_tag(&tag::Block::MINECRAFT_DOES_NOT_BLOCK_HOPPERS) {

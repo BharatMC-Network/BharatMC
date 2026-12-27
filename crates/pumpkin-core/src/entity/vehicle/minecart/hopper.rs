@@ -52,14 +52,14 @@ impl HopperMinecart {
             pos.y + 1.5,
             pos.z,
         ) {
-            match HopperBlockEntity::try_take_from_source(inventory.as_ref(), source.as_ref()) {
-                Ok(true) => return,
-                Ok(false) => {}
-                Err(leftover) => {
-                    // A concurrent insert filled the slot, drop the item, never void it.
-                    let drop_pos = source_pos.to_centered_f64();
-                    world.scatter_stack(drop_pos.x, drop_pos.y, drop_pos.z, leftover);
-                }
+            if HopperBlockEntity::try_take_from_source_with_event(
+                &world,
+                source_pos,
+                entity.block_pos.load(),
+                inventory.as_ref(),
+                source.as_ref(),
+            ) {
+                return;
             }
         } else {
             // `Hopper.SUCK_AABB` around the cart; never blocked, the cart isn't grid aligned.
@@ -123,10 +123,116 @@ impl HopperMinecart {
 #[cfg(test)]
 mod tests {
     use super::HopperMinecart;
+    use crate::block::entities::chest::ChestBlockEntity;
+    use crate::entity::Entity;
+    use crate::plugin::api::events::inventory::inventory_move_item::InventoryMoveItemEvent;
+    use crate::plugin::{BoxFuture, EventPriority, EventRwHandler};
+    use crate::server::Server;
+    use crate::test_support::TestServer;
+    use pumpkin_data::Block;
+    use pumpkin_data::dimension::Dimension;
+    use pumpkin_data::entity::EntityType;
+    use pumpkin_data::item::Item;
+    use pumpkin_data::item_stack::ItemStack;
     use pumpkin_inventory::Inventory;
+    use pumpkin_util::math::position::BlockPos;
+    use pumpkin_util::math::vector2::Vector2;
+    use pumpkin_util::math::vector3::Vector3;
+    use pumpkin_world::chunk::ChunkData;
+    use pumpkin_world::world::BlockFlags;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
 
     #[test]
     fn hopper_minecart_inventory_has_five_slots() {
         assert_eq!(HopperMinecart::new().inventory.size(), 5);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn hopper_minecart_fires_and_honors_inventory_move_item_event() {
+        struct MoveListener {
+            cancel: AtomicBool,
+            calls: AtomicUsize,
+            recorded: Mutex<Option<(BlockPos, BlockPos, String, u32)>>,
+        }
+
+        impl EventRwHandler<InventoryMoveItemEvent> for MoveListener {
+            fn handle<'a>(
+                &'a self,
+                _server: &'a Arc<Server>,
+                event: &'a mut InventoryMoveItemEvent,
+            ) -> BoxFuture<'a, ()> {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                *self
+                    .recorded
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
+                    event.source_pos,
+                    event.target_pos,
+                    event.item_id.clone(),
+                    event.item_amount,
+                ));
+                if self.cancel.load(Ordering::Relaxed) {
+                    event.cancelled = true;
+                }
+                Box::pin(std::future::ready(()))
+            }
+        }
+
+        let server = TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(0, 0), ChunkData::empty_sync(0, 0));
+
+        let chest_pos = BlockPos::new(2, 65, 2);
+        let cart_block_pos = BlockPos::new(2, 64, 2);
+        world.set_block_state(
+            &chest_pos,
+            Block::CHEST.default_state.id,
+            BlockFlags::empty(),
+        );
+        let chest = Arc::new(ChestBlockEntity::new(chest_pos));
+        chest.set_stack(0, ItemStack::new(2, &Item::DIAMOND));
+        world.add_block_entity(chest.clone());
+
+        let listener = Arc::new(MoveListener {
+            cancel: AtomicBool::new(true),
+            calls: AtomicUsize::new(0),
+            recorded: Mutex::new(None),
+        });
+        server
+            .plugin_manager
+            .register_blocking(listener.clone(), EventPriority::Normal, None);
+
+        let entity = Entity::new(
+            world,
+            Vector3::new(2.5, 64.0625, 2.5),
+            &EntityType::HOPPER_MINECART,
+        );
+        let minecart = HopperMinecart::new();
+
+        // Cancelled event must keep the item in the chest.
+        minecart.tick(&entity);
+        assert_eq!(listener.calls.load(Ordering::Relaxed), 1);
+        assert_eq!(chest.get_stack(0).item_count, 2);
+        assert!(minecart.inventory().is_empty());
+
+        // Allowing the event transfers one item and records the expected endpoints.
+        listener.cancel.store(false, Ordering::Relaxed);
+        minecart.tick(&entity);
+        assert_eq!(listener.calls.load(Ordering::Relaxed), 2);
+        assert_eq!(chest.get_stack(0).item_count, 1);
+        assert_eq!(minecart.inventory().get_stack(0).item_count, 1);
+        let recorded = listener
+            .recorded
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(
+            recorded,
+            Some((chest_pos, cart_block_pos, "diamond".to_string(), 1))
+        );
     }
 }
