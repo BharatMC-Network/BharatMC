@@ -8830,6 +8830,18 @@ impl Player {
         }
 
         if self.gamemode.load() == GameMode::Spectator {
+            let mut event = InventoryClickEvent::new(
+                self,
+                window_type,
+                click_type,
+                slot,
+                raw_slot,
+                clicked_item,
+                cursor_item,
+                i32::from(hotbar_button),
+            );
+            event.cancelled = true;
+            server.plugin_manager.fire_blocking(server, event);
             let screen_handler_arc = self
                 .current_screen_handler
                 .lock()
@@ -11748,5 +11760,93 @@ mod tests {
         write_last_death_location(&mut nbt, &"Not A Valid Dimension!".to_string(), &pos);
 
         assert_eq!(read_last_death_location(&nbt), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn spectator_slot_click_fires_cancelled_inventory_click_event()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::ai::test_support;
+        use crate::plugin::api::events::player::inventory_interact::InventoryClickEvent;
+        use crate::plugin::{BoxFuture, EventPriority, EventRwHandler};
+        use pumpkin_data::dimension::Dimension;
+        use pumpkin_protocol::{
+            VarInt,
+            codec::item_stack_seralizer::OptionalItemStackHash,
+            java::server::play::{SClickSlot, SlotActionType},
+        };
+        use std::sync::atomic::AtomicUsize;
+
+        struct ClickProbe {
+            calls: AtomicUsize,
+            was_cancelled: AtomicBool,
+            recorded_slot: std::sync::Mutex<Option<i16>>,
+        }
+
+        impl EventRwHandler<InventoryClickEvent> for ClickProbe {
+            fn handle<'a>(
+                &'a self,
+                _server: &'a Arc<Server>,
+                event: &'a mut InventoryClickEvent,
+            ) -> BoxFuture<'a, ()> {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                self.was_cancelled.store(event.cancelled, Ordering::Relaxed);
+                *self
+                    .recorded_slot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(event.slot);
+                Box::pin(std::future::ready(()))
+            }
+        }
+
+        let server = crate::test_support::TestServer::new();
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, _peer) = test_support::java_sound_recipient(&server, &world, "SpecClick")?;
+        player.gamemode.store(GameMode::Spectator);
+
+        let probe = Arc::new(ClickProbe {
+            calls: AtomicUsize::new(0),
+            was_cancelled: AtomicBool::new(false),
+            recorded_slot: std::sync::Mutex::new(None),
+        });
+        server
+            .plugin_manager
+            .register_blocking(probe.clone(), EventPriority::Normal, None);
+
+        let sync_id = {
+            let handler = player
+                .current_screen_handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            let guard = handler
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            i32::from(guard.get_behaviour().sync_id)
+        };
+
+        player.on_slot_click(
+            SClickSlot {
+                sync_id: VarInt(sync_id),
+                revision: VarInt(0),
+                slot: 9,
+                button: SClickSlot::BUTTON_LEFT,
+                mode: SlotActionType::Pickup,
+                length_of_array: VarInt(0),
+                array_of_changed_slots: Vec::new(),
+                carried_item: OptionalItemStackHash(None),
+            },
+            &server,
+        );
+
+        assert_eq!(probe.calls.load(Ordering::Relaxed), 1);
+        assert!(probe.was_cancelled.load(Ordering::Relaxed));
+        assert_eq!(
+            *probe
+                .recorded_slot
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            Some(9)
+        );
+        Ok(())
     }
 }
